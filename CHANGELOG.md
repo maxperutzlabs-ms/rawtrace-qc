@@ -2,6 +2,13 @@
 
 ## [Unreleased]
 
+### Added
+- The desktop application has a **Report** setting that selects MS1 traces, MS2 traces, or both. Only the selected MS levels are extracted, which saves space in the trace cache. A file that does not contain the selected MS level is excluded with the reason "MS level missing", and it returns when you change the selection.
+- The trace cache keeps the MS1 and MS2 traces of a file in one entry, so changing the MS level selection reuses the traces that are already extracted. Traces cached by earlier versions are extracted again once.
+
+### Changed
+- Reports of the desktop application contain only MS1 traces by default. Turn on MS2 traces in Settings.
+
 ### Fixed
 - Large HTML reports, for example with MS2 traces of many long runs, now open in the browser. Before, the plot area stayed empty and no button worked in reports larger than about 500 MB. A trace too large for a browser to load now stops the report with a message that names the trace (`ReportError`), instead of producing a report that does not open.
 

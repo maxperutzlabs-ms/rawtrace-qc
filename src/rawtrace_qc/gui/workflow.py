@@ -30,6 +30,7 @@ class ExclusionReason(StrEnum):
     THERMO_UNSUPPORTED = "Thermo not supported"
     EXTRACTION_FAILED = "Extraction failed"
     PROCESSING_FAILED = "Processing failed"
+    MS_LEVEL_MISSING = "MS level missing"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +55,8 @@ class FileExclusion:
             return THERMO_SETUP_STEP
         if self.reason is ExclusionReason.THERMO_UNSUPPORTED:
             return "Thermo .raw files cannot be read on this system."
+        if self.reason is ExclusionReason.MS_LEVEL_MISSING:
+            return "Select another MS level in Settings to include this file."
         return "Remove the file and add it again to retry."
 
 
@@ -284,6 +287,33 @@ class RawFileSelection:
                 self._selected[key] = replace(item, exclusion=self._thermo_exclusion)
                 changed += int(item.exclusion is None)
         return changed
+
+    def restore_ms_level_exclusions(self) -> int:
+        """Restore the files excluded because they lack the selected MS levels.
+
+        Call this when the MS level selection changes. A restored file returns
+        with its previous checkbox state, except that a Thermo file stays
+        excluded while the Thermo helper is not ready. Files excluded for other
+        reasons stay excluded.
+
+        Returns:
+            The number of files that are no longer excluded.
+        """
+        restored = 0
+        for key, item in self._selected.items():
+            if (
+                item.exclusion is None
+                or item.exclusion.reason is not ExclusionReason.MS_LEVEL_MISSING
+            ):
+                continue
+            exclusion = (
+                self._thermo_exclusion
+                if item.candidate.vendor == Vendor.THERMO
+                else None
+            )
+            self._selected[key] = replace(item, exclusion=exclusion)
+            restored += int(exclusion is None)
+        return restored
 
     def _add_candidates(self, candidates: tuple[DiscoveryCandidate, ...]) -> None:
         for candidate in candidates:

@@ -516,7 +516,7 @@ class TestMainWindowThermoStatus:
         QtCore.QTimer.singleShot(0, inspect_dialog)
         window._open_settings()
 
-        assert titles == ["Appearance", "File filters", "Storage"]
+        assert titles == ["Appearance", "File filters", "Report", "Storage"]
         window.close()
 
 
@@ -571,11 +571,14 @@ class TestGenerateWithThermoFiles:
         window = self._window_with_candidates(tmp_path, monkeypatch, Vendor.THERMO)
 
         window._generate()
+        settings_enabled_during_check = window.settings_button.isEnabled()
         _settle(qt_application)
 
         assert reports == []
         assert len(prompts) == 1
+        assert settings_enabled_during_check is False
         assert window.generate_button.isEnabled()
+        assert window.settings_button.isEnabled()
         assert window._worker is None
         window.close()
 

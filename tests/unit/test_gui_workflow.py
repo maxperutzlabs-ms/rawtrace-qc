@@ -55,6 +55,8 @@ def test_gui_settings_round_trip(tmp_path: Path) -> None:
         patterns=(FilenamePattern("run", r"run_\\d+"),),
         cache_directory=tmp_path / "cache",
         report_directory=tmp_path / "reports",
+        report_ms1=False,
+        report_ms2=True,
     )
 
     save_settings(settings, config_path)
@@ -86,6 +88,22 @@ def test_gui_settings_loads_legacy_discovery_units(tmp_path: Path) -> None:
 
     assert loaded.min_size_mb == 2
     assert loaded.min_age_minutes == 1.5
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        ('{"report": {"ms1": false, "ms2": false}}', "at least one MS level"),
+        ('{"report": {"ms1": "yes"}}', "must each be true or false"),
+        ('{"report": ["ms1"]}', "report must be an object"),
+    ],
+)
+def test_gui_settings_reject_an_invalid_report_ms_level_selection(tmp_path: Path, content: str, message: str) -> None:
+    config_path = tmp_path / "config.json"
+    config_path.write_text(content, encoding="utf-8")
+
+    with pytest.raises(ConfigurationError, match=message):
+        load_settings(config_path)
 
 
 def test_gui_defaults_use_platformdirs_appdata(isolated_data_directory: Path) -> None:
@@ -171,6 +189,7 @@ class TestFileExclusion:
             (ExclusionReason.THERMO_UNSUPPORTED, "cannot be read on this system"),
             (ExclusionReason.EXTRACTION_FAILED, "add it again"),
             (ExclusionReason.PROCESSING_FAILED, "add it again"),
+            (ExclusionReason.MS_LEVEL_MISSING, "another MS level in Settings"),
         ],
     )
     def test_next_step_matches_how_each_reason_can_be_resolved(self, reason: ExclusionReason, expected: str) -> None:
@@ -254,6 +273,33 @@ class TestFileExclusion:
 
         assert (changed_unready, changed_ready) == (0, 0)
         assert selection.excluded_selected()[0].exclusion.reason is ExclusionReason.EXTRACTION_FAILED
+
+    def test_ms_level_change_restores_only_files_that_lacked_the_selected_levels(self, tmp_path: Path) -> None:
+        selection = self._selection(tmp_path, "ticked.raw", "unticked.raw", "bad.raw")
+        bruker = DiscoveryCandidate(tmp_path / "bruker.d", Vendor.BRUKER, FileFormat.D)
+        selection._add_candidates((bruker,))
+        selection.set_selected_active(tmp_path / "unticked.raw", False)
+        for name in ("ticked.raw", "unticked.raw", "bruker.d"):
+            selection.exclude(tmp_path / name, FileExclusion(ExclusionReason.MS_LEVEL_MISSING, "no MS2 scans"))
+        selection.exclude(tmp_path / "bad.raw", FileExclusion(ExclusionReason.EXTRACTION_FAILED, "unreadable"))
+
+        restored = selection.restore_ms_level_exclusions()
+
+        assert restored == 3
+        assert [item.path.name for item in selection.active_selected()] == ["ticked.raw", "bruker.d"]
+        assert [item.exclusion.reason for item in selection.excluded_selected()] == [ExclusionReason.EXTRACTION_FAILED]
+
+    def test_ms_level_change_keeps_thermo_files_excluded_while_the_tool_is_not_ready(self, tmp_path: Path) -> None:
+        selection = self._selection(tmp_path, "thermo.raw")
+        selection.exclude(tmp_path / "thermo.raw", FileExclusion(ExclusionReason.MS_LEVEL_MISSING, "no MS2 scans"))
+        selection.set_thermo_ready(False, "not installed")
+
+        restored = selection.restore_ms_level_exclusions()
+
+        assert restored == 0
+        assert selection.excluded_selected()[0].exclusion == FileExclusion(
+            ExclusionReason.THERMO_NOT_READY, "not installed"
+        )
 
 
 def test_selection_accepts_zero_age_files_when_clock_lags_file_mtime(tmp_path: Path) -> None:

@@ -6,6 +6,7 @@ import os
 import threading
 import time
 from collections.abc import Callable
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -335,6 +336,80 @@ class TestSettingsDialog:
         assert result["dialog_closed"] is True
         window.close()
 
+    def test_ms_level_checkboxes_reject_no_level_reset_to_ms1_and_restore_files_on_change(
+        self,
+        tmp_path: Path,
+        qt_application,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        qt_core, qt_gui, qt_widgets = _load_qt()
+        window = create_window(qt_core, qt_gui, qt_widgets, tmp_path / "settings.json")
+        candidates = tuple(DiscoveryCandidate(tmp_path / name, Vendor.BRUKER, FileFormat.D) for name in ("a.d", "b.d"))
+        window._selection._add_candidates(candidates)
+        window._selection.exclude(candidates[0].path, FileExclusion(ExclusionReason.MS_LEVEL_MISSING, "no MS1"))
+        window._selection.exclude(candidates[1].path, FileExclusion(ExclusionReason.EXTRACTION_FAILED, "unreadable"))
+        errors: list[str] = []
+        monkeypatch.setattr(QtWidgets.QMessageBox, "critical", lambda _parent, _title, text: errors.append(text))
+        result: dict[str, object] = {}
+        dialog = None
+
+        def inspect_dialog() -> None:
+            nonlocal dialog
+            try:
+                dialog = next(
+                    widget
+                    for widget in qt_application.topLevelWidgets()
+                    if isinstance(widget, qt_widgets.QDialog) and widget.isVisible()
+                )
+                buttons = {button.text(): button for button in dialog.findChildren(qt_widgets.QPushButton)}
+                ms1_check = dialog.findChild(qt_widgets.QCheckBox, "reportMs1")
+                ms2_check = dialog.findChild(qt_widgets.QCheckBox, "reportMs2")
+                result["initial"] = (ms1_check.isChecked(), ms2_check.isChecked())
+                ms1_check.setChecked(False)
+                buttons["Apply"].click()
+                result["rejected_while_open"] = dialog.isVisible()
+                buttons["Reset defaults"].click()
+                result["after_reset"] = (ms1_check.isChecked(), ms2_check.isChecked())
+                ms2_check.setChecked(True)
+                buttons["Apply"].click()
+            except (AssertionError, AttributeError, StopIteration) as error:
+                result["error"] = error
+            finally:
+                if dialog is not None and dialog.isVisible():
+                    dialog.reject()
+
+        QtCore.QTimer.singleShot(0, inspect_dialog)
+        window._open_settings()
+
+        assert "error" not in result
+        assert result["initial"] == (True, False)
+        assert result["rejected_while_open"] is True
+        assert "at least one MS level" in errors[0]
+        assert result["after_reset"] == (True, False)
+        assert (window._settings.report_ms1, window._settings.report_ms2) == (True, True)
+        assert window._selection.active_selected() == (candidates[0],)
+        assert "MS level changed: 1 file(s) restored" in window.log_view.toPlainText()
+        window.close()
+
+    def test_other_settings_changes_keep_ms_level_exclusions(self, tmp_path: Path, qt_application) -> None:
+        qt_core, qt_gui, qt_widgets = _load_qt()
+        window = create_window(qt_core, qt_gui, qt_widgets, tmp_path / "settings.json")
+        candidate = DiscoveryCandidate(tmp_path / "a.d", Vendor.BRUKER, FileFormat.D)
+        window._selection._add_candidates((candidate,))
+        window._selection.exclude(candidate.path, FileExclusion(ExclusionReason.MS_LEVEL_MISSING, "no MS1"))
+
+        def apply_theme_change() -> None:
+            dialog = qt_application.activeModalWidget()
+            dialog.findChild(qt_widgets.QComboBox, "themeMode").setCurrentIndex(2)
+            next(button for button in dialog.findChildren(qt_widgets.QPushButton) if button.text() == "Apply").click()
+
+        QtCore.QTimer.singleShot(0, apply_theme_change)
+        window._open_settings()
+
+        assert window._settings.theme_mode == "dark"
+        assert window._selection.active_selected() == ()
+        window.close()
+
 
 class TestReportStatusAndExclusions:
     @pytest.fixture
@@ -458,6 +533,30 @@ class TestReportStatusAndExclusions:
         _wait_until(qt_application, lambda: window._worker is None)
 
         assert window.report_status.full_text() == "Selection changed since the last report"
+
+    def test_report_uses_the_ms_level_settings_and_settings_are_locked_while_it_runs(
+        self, window, tmp_path: Path, qt_application, browser, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        self._add_bruker_files(window, tmp_path, "a.d")
+        window._settings = replace(window._settings, report_ms1=False, report_ms2=True)
+        release = threading.Event()
+        received: list[object] = []
+
+        def slow_generate(candidates, *_args, options, **_kwargs) -> ReportGenerationResult:
+            received.append(options)
+            release.wait(5)
+            return ReportGenerationResult(tmp_path / "report.html", 1, 0, candidates)
+
+        monkeypatch.setattr("rawtrace_qc.gui.app.generate_report", slow_generate)
+
+        window._generate()
+        enabled_during_run = window.settings_button.isEnabled()
+        release.set()
+        _wait_until(qt_application, lambda: window._worker is None)
+
+        assert (received[0].select_ms1, received[0].select_msn) == (False, True)
+        assert enabled_during_run is False
+        assert window.settings_button.isEnabled()
 
     def test_failure_with_a_very_long_message_keeps_the_status_short_and_the_window_narrow(
         self, window, qt_application

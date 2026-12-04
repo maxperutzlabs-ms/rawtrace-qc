@@ -15,6 +15,7 @@ from typing import Literal
 from rawtrace_qc.discovery import DiscoveryCandidate
 from rawtrace_qc.errors import (
     ConfigurationError,
+    NoScansError,
     OperationCancelledError,
     RawtraceError,
 )
@@ -81,13 +82,19 @@ class ReportStorageMode(StrEnum):
 
 @dataclass(frozen=True, slots=True)
 class ReportGenerationOptions:
-    """Configure extraction precision, report storage, and HTML options."""
+    """Configure extraction, report storage, and HTML options.
+
+    `select_ms1` and `select_msn` choose the MS levels that are extracted and
+    reported. MS1 only is the default, and at least one level is required.
+    """
 
     storage_mode: ReportStorageMode = ReportStorageMode.TEMPORARY
     output_directory: Path | None = None
     output_name: str | None = None
     precision_mode: Literal["low", "high"] = "low"
     report_options: ReportOptions = ReportOptions()
+    select_ms1: bool = True
+    select_msn: bool = False
 
     def __post_init__(self) -> None:
         """Validate report storage and extraction options."""
@@ -109,6 +116,10 @@ class ReportGenerationOptions:
             )
         if not isinstance(self.report_options, ReportOptions):
             raise ConfigurationError("report_options must be a ReportOptions instance.")
+        if not (self.select_ms1 or self.select_msn):
+            raise ConfigurationError(
+                "Select at least one MS level for the report: MS1, MS2, or both."
+            )
         object.__setattr__(self, "storage_mode", storage_mode)
         if self.output_directory is not None:
             object.__setattr__(self, "output_directory", Path(self.output_directory))
@@ -162,14 +173,17 @@ def generate_report(
     never installs the helper or accepts its license.
 
     A file that cannot be extracted or processed is left out and the
-    report continues with the remaining files. Cancelling keeps finished
+    report continues with the remaining files. A file without any of the
+    selected MS levels is left out with `ExclusionReason.MS_LEVEL_MISSING`
+    when one level is selected; with both selected, such a file has no scans
+    and counts as failed. Cancelling keeps finished
     extractions in the cache and does not exclude the file being worked on.
 
     Args:
         candidates: Active, validated raw acquisitions in report order.
         cache: Trace cache used for vendor extraction.
         options: Report and extraction settings. Defaults to a temporary,
-            embedded-Plotly report using low precision.
+            embedded-Plotly MS1 report using low precision.
         workspace: Temporary-directory owner. Required only when callers need
             temporary reports to remain available after this function returns.
         on_progress: Optional callback that receives each step before it
@@ -230,16 +244,13 @@ def generate_report(
                 candidate,
                 create_extractor(candidate.vendor, cancel=cancel),
                 precision_mode=selected_options.precision_mode,
+                select_ms1=selected_options.select_ms1,
+                select_msn=selected_options.select_msn,
             )
         except OperationCancelledError:
             raise
         except Exception as error:
-            reason = (
-                ExclusionReason.THERMO_NOT_READY
-                if is_thermo_setup_error(error)
-                else ExclusionReason.EXTRACTION_FAILED
-            )
-            exclude(candidate, reason, _error_detail(error))
+            exclude(candidate, *_extraction_exclusion(error, selected_options))
             continue
         cache_hits += int(cached.cache_hit)
         extractions.append((candidate, cached.extraction))
@@ -285,6 +296,25 @@ def generate_report(
     return ReportGenerationResult(
         output_path, len(processed), cache_hits, tuple(included), tuple(excluded)
     )
+
+
+def _extraction_exclusion(
+    error: Exception, options: ReportGenerationOptions
+) -> tuple[ExclusionReason, str]:
+    if isinstance(error, NoScansError):
+        if options.select_ms1 and options.select_msn:
+            return (
+                ExclusionReason.EXTRACTION_FAILED,
+                "The file contains no MS1 or MS2 scans.",
+            )
+        level = "MS1" if options.select_ms1 else "MS2"
+        return (
+            ExclusionReason.MS_LEVEL_MISSING,
+            f"The file contains no {level} scans.",
+        )
+    if is_thermo_setup_error(error):
+        return ExclusionReason.THERMO_NOT_READY, _error_detail(error)
+    return ExclusionReason.EXTRACTION_FAILED, _error_detail(error)
 
 
 def _error_detail(error: Exception) -> str:

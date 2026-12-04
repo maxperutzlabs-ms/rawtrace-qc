@@ -312,6 +312,10 @@ The other modules hold logic that you can test without Qt:
 
 `generate_report()` leaves out a file that fails and continues with the others. It raises `ConfigurationError` only if no file remains. Cancelling keeps finished extractions in the cache and does not exclude the current file.
 
+The **Report** card in Settings selects the MS levels of a report: MS1 traces, MS2 traces, or both, with MS1 only as the default. `GuiSettings` stores them as `report_ms1` and `report_ms2` (in `config.json` as `"report": {"ms1": ..., "ms2": ...}`, where a missing key gives the defaults), and at least one must be selected. "MS2" maps to the msn artifact, and processing keeps only MS level 2 of it. The GUI passes the selection to `ReportGenerationOptions(select_ms1=..., select_msn=...)` when a report starts, and `generate_report()` passes it to `TraceCache.extract()`, so a level that is not selected is neither extracted nor cached. The Settings button is disabled from the start of **Generate report**, including the Thermo tool check, until the run ends, so the selection cannot change during a run.
+
+A `NoScansError` from extraction excludes the file with `ExclusionReason.MS_LEVEL_MISSING` and a detail in GUI terms, such as "The file contains no MS2 scans.", when one level is selected. With both levels selected, `NoScansError` means that the file has no scans at all, which a level change cannot fix, so the file is excluded with `EXTRACTION_FAILED`. With one level selected, a file without any scans also raises `NoScansError` and gets `MS_LEVEL_MISSING`, because the error does not tell the two cases apart. When Apply or Save changes the MS level selection, `RawFileSelection.restore_ms_level_exclusions()` restores the `MS_LEVEL_MISSING` files with their previous checkbox state; a Thermo file gets the Thermo exclusion instead while the helper is not ready. Other settings changes do not restore these files.
+
 The GUI always uses the managed helper. Its Thermo Tool window shows the path of the acceptance marker file, and if the helper cannot use its license folder (exit code 5), it shows the message of the status and does not offer **Accept license**. While the helper is not ready, all Thermo files are excluded, even if their traces are cached, and they return automatically when the helper becomes ready.
 
 `TraceCache` keeps entries in `<cache_directory>/<major>.<minor>/<key>/`, so that patch releases share entries while other versions extract again. The cache does not delete old folders. The key is the first 16 hexadecimal characters of a SHA-256 digest over these values:
@@ -367,7 +371,7 @@ Media files are on the separate `media` branch in `docs/screenshots/`, so that t
 ## Known gaps
 
 - FAIMS runs are split by CV, and the combined mode is not implemented.
-- MS2 traces are of limited use, and a better presentation is planned.
+- MS2 traces are of limited use, and a better presentation is planned. The GUI therefore reports only MS1 traces by default.
 - `ProcessingOptions` has no channel filter. The report selects the channels.
 - Precision is not reduced for compact HTML output.
 - The report shows `acquisition_start_time` as written. Thermo times are the local clock time of the acquisition computer without a time zone, and Bruker times are UTC, so the order of mixed-vendor reports is approximate.

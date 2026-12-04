@@ -1588,6 +1588,8 @@ def create_window(
                     storage_mode=storage_mode,
                     output_directory=output_directory,
                     precision_mode="low",
+                    select_ms1=self._settings.report_ms1,
+                    select_msn=self._settings.report_ms2,
                 )
             except (ConfigurationError, ValueError) as error:
                 self._log(f"Report not started: {error}")
@@ -1599,6 +1601,7 @@ def create_window(
                 for entry in self._selection.selected
             ):
                 self.generate_button.setEnabled(False)
+                self.settings_button.setEnabled(False)
                 self._set_report_status("Checking the Thermo tool...")
                 self._worker = start_background_task(
                     qt_core,
@@ -1628,6 +1631,7 @@ def create_window(
                 self._start_report(candidates, options)
                 return
             self.generate_button.setEnabled(True)
+            self.settings_button.setEnabled(True)
             self._refresh_report_status()
             self._log(f"Report not started: {self._no_active_files_text()}")
             if (
@@ -1704,6 +1708,7 @@ def create_window(
             self._run_message = None
             self._last_progress_stage = None
             self.generate_button.setEnabled(False)
+            self.settings_button.setEnabled(False)
             self.cancel_button.setEnabled(True)
             self.cancel_button.show()
             self._set_report_status("Starting report...")
@@ -1744,6 +1749,7 @@ def create_window(
         def _end_report_run(self) -> None:
             self._worker = None
             self.generate_button.setEnabled(True)
+            self.settings_button.setEnabled(True)
             self.cancel_button.hide()
 
         def _report_finished(self, result: ReportGenerationResult) -> None:
@@ -1809,6 +1815,7 @@ def create_window(
 
             _, appearance_form = make_card("Appearance")
             _, filters_form = make_card("File filters")
+            _, report_form = make_card("Report")
             _, storage_form = make_card("Storage")
 
             theme_combo = ThemedComboBox()
@@ -1883,6 +1890,25 @@ def create_window(
                 "while they are still being acquired.",
             )
 
+            ms1_check = qt_widgets.QCheckBox("MS1 traces")
+            ms1_check.setObjectName("reportMs1")
+            ms1_check.setChecked(self._settings.report_ms1)
+            ms2_check = qt_widgets.QCheckBox("MS2 traces")
+            ms2_check.setObjectName("reportMs2")
+            ms2_check.setChecked(self._settings.report_ms2)
+            ms2_check.setToolTip(
+                "MS2 traces are of limited use for now, and extracting them takes "
+                "more disk space in the trace cache."
+            )
+            ms_level_row = qt_widgets.QWidget()
+            ms_level_layout = qt_widgets.QHBoxLayout(ms_level_row)
+            ms_level_layout.setContentsMargins(0, 0, 0, 0)
+            ms_level_layout.setSpacing(24)
+            ms_level_layout.addWidget(ms1_check)
+            ms_level_layout.addWidget(ms2_check)
+            ms_level_layout.addStretch()
+            add_setting_row(report_form, "MS levels", ms_level_row)
+
             cache_edit = ElidedLineEdit(str(self._settings.cache_directory))
             cache_edit.setObjectName("settingsPathField")
             cache_edit.setFixedHeight(40)
@@ -1928,6 +1954,8 @@ def create_window(
                     size_edit,
                     age_edit,
                     theme_combo,
+                    ms1_check,
+                    ms2_check,
                     persist=persist,
                 )
 
@@ -1938,6 +1966,8 @@ def create_window(
                     size_edit,
                     age_edit,
                     theme_combo,
+                    ms1_check,
+                    ms2_check,
                 )
             )
             apply_button.clicked.connect(lambda: apply_settings(False))
@@ -1953,6 +1983,8 @@ def create_window(
                 theme_combo,
                 size_edit,
                 age_edit,
+                ms1_check,
+                ms2_check,
                 cache_edit,
                 cache_editor.findChild(qt_widgets.QPushButton),
                 report_edit,
@@ -1974,6 +2006,8 @@ def create_window(
             size_edit: Any,
             age_edit: Any,
             theme_combo: Any,
+            ms1_check: Any,
+            ms2_check: Any,
             persist: bool,
         ) -> None:
             nonlocal cache
@@ -1997,18 +2031,29 @@ def create_window(
                     cache_directory=Path(cache_edit.text()),
                     report_directory=Path(report_edit.text()),
                     theme_mode=str(theme_combo.currentData()),
+                    report_ms1=ms1_check.isChecked(),
+                    report_ms2=ms2_check.isChecked(),
                 )
                 if persist:
                     save_settings(updated, settings_path)
             except (ConfigurationError, OSError, ValueError) as error:
                 qt_widgets.QMessageBox.critical(dialog, "Invalid settings", str(error))
                 return
+            ms_levels_changed = (updated.report_ms1, updated.report_ms2) != (
+                self._settings.report_ms1,
+                self._settings.report_ms2,
+            )
             self._settings = updated
             self._selection.options = updated.discovery_options()
             cache = TraceCache(updated.cache_directory)
             self._cache = cache
             self.report_directory_edit.setText(str(updated.report_directory))
             self._apply_current_theme()
+            if ms_levels_changed:
+                restored = self._selection.restore_ms_level_exclusions()
+                if restored:
+                    self._log(f"MS level changed: {restored} file(s) restored")
+                self._refresh_selected()
             dialog.accept()
 
         def _reset_settings_dialog(
@@ -2018,6 +2063,8 @@ def create_window(
             size_edit: Any,
             age_edit: Any,
             theme_combo: Any,
+            ms1_check: Any,
+            ms2_check: Any,
         ) -> None:
             defaults = GuiSettings()
             cache_edit.setText(str(defaults.cache_directory))
@@ -2025,6 +2072,8 @@ def create_window(
             size_edit.setText(str(defaults.min_size_mb))
             age_edit.setText(str(defaults.min_age_minutes))
             theme_combo.setCurrentIndex(0)
+            ms1_check.setChecked(defaults.report_ms1)
+            ms2_check.setChecked(defaults.report_ms2)
 
         def closeEvent(self, event: Any) -> None:
             if self._worker is not None:

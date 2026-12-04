@@ -28,9 +28,21 @@ class GuiSettings:
         default_factory=lambda: default_data_directory() / "reports"
     )
     theme_mode: str = "system"
+    report_ms1: bool = True
+    report_ms2: bool = False
 
     def __post_init__(self) -> None:
         """Validate persisted values and normalize enum and path fields."""
+        if not isinstance(self.report_ms1, bool) or not isinstance(
+            self.report_ms2, bool
+        ):
+            raise ConfigurationError(
+                "The MS1 and MS2 report settings must each be true or false."
+            )
+        if not (self.report_ms1 or self.report_ms2):
+            raise ConfigurationError(
+                "Select at least one MS level for reports: MS1, MS2, or both."
+            )
         if self.theme_mode not in ("system", "light", "dark"):
             raise ConfigurationError(
                 f"GUI theme mode {self.theme_mode!r} is invalid; choose 'system', "
@@ -134,6 +146,9 @@ def _settings_from_mapping(payload: Any) -> GuiSettings:
     discovery = payload.get("discovery", {})
     if not isinstance(discovery, dict):
         raise TypeError("discovery must be an object")
+    report = payload.get("report", {})
+    if not isinstance(report, dict):
+        raise TypeError("report must be an object")
     patterns_payload = payload.get("patterns", [])
     if not isinstance(patterns_payload, list):
         raise TypeError("patterns must be a list")
@@ -166,6 +181,8 @@ def _settings_from_mapping(payload: Any) -> GuiSettings:
             payload.get("report_directory", default_data_directory() / "reports")
         ),
         theme_mode=payload.get("theme_mode", "system"),
+        report_ms1=report.get("ms1", True),
+        report_ms2=report.get("ms2", False),
     )
 
 
@@ -185,6 +202,7 @@ def _settings_to_mapping(settings: GuiSettings) -> dict[str, Any]:
             }
             for pattern in settings.patterns
         ],
+        "report": {"ms1": settings.report_ms1, "ms2": settings.report_ms2},
         "report_directory": str(settings.report_directory),
         "theme_mode": settings.theme_mode,
     }

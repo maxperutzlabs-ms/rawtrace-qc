@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from collections.abc import Iterable
 from contextlib import closing
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -35,7 +36,7 @@ from rawtrace_qc.gui.reporting import (
     ReportStorageMode,
     generate_report,
 )
-from rawtrace_qc.gui.workflow import ExclusionReason
+from rawtrace_qc.gui.workflow import ExclusionReason, FileExclusion
 from rawtrace_qc.models import ExtractionResult
 from rawtrace_qc.report import ReportAssetMode, ReportOptions
 from rawtrace_qc.traces import load_trace
@@ -87,7 +88,10 @@ class TestGuiSettings:
         config_path = tmp_path / "settings.json"
         config_path.write_text("{}", encoding="utf-8")
 
-        assert load_settings(config_path).theme_mode == "system"
+        loaded = load_settings(config_path)
+
+        assert loaded.theme_mode == "system"
+        assert (loaded.report_ms1, loaded.report_ms2) == (True, False)
 
 
 class TestTraceCache:
@@ -264,6 +268,7 @@ class TestReportGeneration:
             output_directory=tmp_path / "reports",
             output_name="qc.html",
             report_options=ReportOptions(asset_mode=ReportAssetMode.CDN),
+            select_msn=True,
         )
         cache = TraceCache(tmp_path / "cache")
 
@@ -275,6 +280,29 @@ class TestReportGeneration:
         assert first.processed_table_count == 2
         assert first.cache_hits == 0
         assert second.cache_hits == 1
+
+    def test_file_with_only_ms1_is_included_when_both_levels_are_selected(
+        self, bruker_fixture: Path, tmp_path: Path
+    ) -> None:
+        _remove_msn_frames(bruker_fixture)
+        candidate = _bruker_candidate(bruker_fixture)
+        options = ReportGenerationOptions(
+            storage_mode=ReportStorageMode.PERMANENT,
+            output_directory=tmp_path / "reports",
+            output_name="qc.html",
+            report_options=ReportOptions(asset_mode=ReportAssetMode.CDN),
+            select_msn=True,
+        )
+
+        result = generate_report((candidate,), TraceCache(tmp_path / "cache"), options=options)
+
+        assert result.included == (candidate,)
+        assert result.excluded == ()
+        assert result.processed_table_count == 1
+
+    def test_options_reject_a_selection_without_ms_levels(self) -> None:
+        with pytest.raises(ConfigurationError, match="at least one MS level"):
+            ReportGenerationOptions(select_ms1=False)
 
     def test_thermo_generation_uses_extractor_with_managed_helper(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -333,6 +361,7 @@ class TestReportGenerationWithBadFiles:
         monkeypatch: pytest.MonkeyPatch,
         *,
         bad_extract: Iterable[str] = (),
+        no_scans: Iterable[str] = (),
         unready_helper: Iterable[str] = (),
         no_artifacts: Iterable[str] = (),
         bad_load: Iterable[str] = (),
@@ -343,10 +372,15 @@ class TestReportGenerationWithBadFiles:
         bad_extract, no_artifacts = set(bad_extract), set(no_artifacts)
         bad_load, bad_process, no_rows = set(bad_load), set(bad_process), set(no_rows)
 
-        def fake_extract(candidate: DiscoveryCandidate, _extractor: object, **_kwargs: object) -> CacheResult:
+        self.extract_kwargs: list[dict[str, object]] = []
+
+        def fake_extract(candidate: DiscoveryCandidate, _extractor: object, **kwargs: object) -> CacheResult:
+            self.extract_kwargs.append(kwargs)
             name = candidate.path.name
             if name in bad_extract:
                 raise OSError(f"cannot read {name}")
+            if name in set(no_scans):
+                raise NoScansError(f"Acquisition {name!r} contains no MSn data.", path=candidate.path)
             if name in set(unready_helper):
                 raise ThermoHelperLicenseError(f"license not accepted for {name}")
             if name in no_artifacts:
@@ -403,6 +437,35 @@ class TestReportGenerationWithBadFiles:
         assert notified[0].candidate == candidates[1]
         assert notified[0].exclusion.reason is reason
         assert detail in notified[0].exclusion.detail
+
+    @pytest.mark.parametrize(
+        ("select_ms1", "select_msn", "reason", "detail"),
+        [
+            (True, False, ExclusionReason.MS_LEVEL_MISSING, "The file contains no MS1 scans."),
+            (False, True, ExclusionReason.MS_LEVEL_MISSING, "The file contains no MS2 scans."),
+            (True, True, ExclusionReason.EXTRACTION_FAILED, "The file contains no MS1 or MS2 scans."),
+        ],
+    )
+    def test_file_without_the_selected_ms_levels_is_excluded_with_a_gui_worded_detail(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        select_ms1: bool,
+        select_msn: bool,
+        reason: ExclusionReason,
+        detail: str,
+    ) -> None:
+        candidates = self._candidates(tmp_path, "good.raw", "bad.raw")
+        cache = self._cache(tmp_path, monkeypatch, no_scans=("bad.raw",))
+        options = replace(self._options(tmp_path), select_ms1=select_ms1, select_msn=select_msn)
+
+        result = generate_report(candidates, cache, options=options)
+
+        assert [(kwargs["select_ms1"], kwargs["select_msn"]) for kwargs in self.extract_kwargs] == [
+            (select_ms1, select_msn)
+        ] * 2
+        assert result.included == (candidates[0],)
+        assert result.excluded[0].exclusion == FileExclusion(reason, detail)
 
     @pytest.mark.parametrize(
         ("failure", "expected"),

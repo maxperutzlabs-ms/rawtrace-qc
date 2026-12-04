@@ -60,9 +60,11 @@ On macOS, if you extract the Thermo tool by hand instead of installing it with r
 3. Select **Temporary** or **Permanent**. The application deletes a temporary report when you close the application, while a permanent report stays in the folder that you choose.
 4. Click **Generate report**.
 
-The report opens in your default browser when it is ready. Because rawtrace-qc keeps the extracted traces in a cache, it does not extract the same files again for later reports.
+The report opens in your default browser when it is ready. Because rawtrace-qc keeps the extracted traces in a cache, it does not extract the same files again for later reports. It only extracts again when you select an MS level that it has not extracted yet for a file, or one that a file does not contain.
 
-If rawtrace-qc cannot use a file, it marks that file with a red cross and creates the report without it. To see the reason, hold the mouse pointer over the file.
+Reports contain MS1 traces by default. To add MS2 traces, or to show only MS2 traces, open Settings with the gear button at the top right and select the MS levels under **Report**. The setting applies to the next report. MS2 traces take extra space in the trace cache, so rawtrace-qc extracts them only when you select them.
+
+If rawtrace-qc cannot use a file, it marks that file with a red cross and creates the report without it. To see the reason, hold the mouse pointer over the file. A file that does not contain the selected MS level is marked in the same way, and it returns when you change the MS level selection.
 
 ## Read a report
 
@@ -87,7 +89,7 @@ To compare runs against one specific run, select it as the **Reference trace**. 
 This release has the following limitations, which we will address in upcoming releases:
 
 - **Command line:** The command-line interface cannot create reports yet, although it can extract traces.
-- **MS2 traces:** The reports include MS2 traces, but these traces are not very useful yet. We are working on a better way to show MS2 data.
+- **MS2 traces:** MS2 traces are off by default and are not very useful yet. You can turn them on in Settings. We are working on a better way to show MS2 data.
 - **FAIMS:** rawtrace-qc splits a FAIMS run into one trace for each compensation voltage (CV). This split is not optimal, and a combined view is not available yet.
 
 ## Use the command line
