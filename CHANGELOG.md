@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-04
 
 Reports of the desktop application now contain only MS1 traces by default. To include MS2 traces, or only MS2 traces, change the new **Report** setting in Settings.
 
