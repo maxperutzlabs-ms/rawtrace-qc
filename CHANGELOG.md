@@ -3,7 +3,7 @@
 ## [Unreleased]
 
 ### Fixed
-- Large HTML reports, for example with MS2 traces of many long runs, now open in the browser. Before, the plot area stayed empty and no button worked in reports larger than about 500 MB.
+- Large HTML reports, for example with MS2 traces of many long runs, now open in the browser. Before, the plot area stayed empty and no button worked in reports larger than about 500 MB. A trace too large for a browser to load now stops the report with a message that names the trace (`ReportError`), instead of producing a report that does not open.
 
 ## [0.2.0] - 2026-11-25
 

@@ -245,7 +245,7 @@ Keep this behavior when you change the report:
 - **Reference:** The reference overrides the color of its trace. Overlay draws it last, so it appears on top, while Pairwise draws it first, so it stays behind the comparison trace. Stacked keeps the sort order.
 - **Pairwise:** This view requires a reference and plots it with one comparison trace. The arrow keys move through the traces unless another form field has the keyboard input.
 - **Metadata:** `ReportOptions(metadata_fields=...)` selects the fields. `acquisition_path` is available but not shown by default.
-- **Payload:** The HTML embeds its data as JSON in `<script type="application/json">` blocks: one `rawtrace-report-data` block for everything except the traces, and one `rawtrace-trace-data` block per trace, in report order, before the main script. Every block is escaped so that `<`, `>` and `&` cannot appear in it. The split is needed because browsers limit one string or text node to about 2^29 characters, and V8 (Chrome, Edge) has the lowest limit at 2^29 − 24.
+- **Payload:** The HTML embeds its data as JSON in `<script type="application/json">` blocks: one `rawtrace-report-data` block for everything except the traces, and one `rawtrace-trace-data` block per trace, in report order, before the main script. Every block is escaped so that `<`, `>` and `&` cannot appear in it. The split is needed because browsers limit one string or text node to about 2^29 characters, and V8 (Chrome, Edge) has the lowest limit at 2^29 − 24. A trace block longer than 90% of that limit raises `ReportError` that names the trace, before any file or folder is written.
 
 ## Thermo helper
 

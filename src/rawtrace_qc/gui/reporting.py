@@ -189,6 +189,9 @@ def generate_report(
         ConfigurationError: If no candidates are active or no file could be
             used for the report.
         OperationCancelledError: If `cancel` was set.
+        ReportError: If the report cannot be created, for example because a
+            trace contains non-finite values or is too large for a browser to
+            load.
     """
     selected_options = options or ReportGenerationOptions()
     selected_candidates = tuple(candidates)

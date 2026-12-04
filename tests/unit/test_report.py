@@ -57,6 +57,13 @@ def _processed_table(
     )
 
 
+def _trace_block_length(tables: list[ProcessedTable]) -> int:
+    html = render_html(tables, options=ReportOptions(asset_mode=ReportAssetMode.CDN))
+    block = re.search(r'<script class="rawtrace-trace-data" type="application/json">(.*?)</script>', html)
+    assert block is not None
+    return len(block.group(1))
+
+
 class TestReportOptions:
     def test_defaults_use_all_channels_and_embedded_assets(self) -> None:
         options = ReportOptions()
@@ -289,6 +296,25 @@ class TestHtmlReport:
         assert output_path == (tmp_path / "reports" / "qc.html").resolve()
         assert output_path.is_file()
         assert output_path.read_text(encoding="utf-8").startswith("<!doctype html>")
+
+    def test_trace_at_the_size_limit_is_rendered(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        tables = [_processed_table()]
+        monkeypatch.setattr("rawtrace_qc.report.html._MAX_TRACE_BLOCK_LENGTH", _trace_block_length(tables))
+
+        render_html(tables, options=ReportOptions(asset_mode=ReportAssetMode.CDN))
+
+    def test_trace_over_the_size_limit_raises_report_error_without_writing(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        tables = [_processed_table(label="huge.d")]
+        monkeypatch.setattr("rawtrace_qc.report.html._MAX_TRACE_BLOCK_LENGTH", _trace_block_length(tables) - 1)
+        output_path = tmp_path / "qc.html"
+
+        with pytest.raises(ReportError, match=re.escape("huge.d")):
+            render_html(tables, options=ReportOptions(asset_mode=ReportAssetMode.CDN))
+        with pytest.raises(ReportError, match=re.escape("huge.d")):
+            write_html(tables, output_path, options=ReportOptions(asset_mode=ReportAssetMode.CDN))
+        assert not output_path.exists()
 
     def test_report_without_channels_still_exposes_metadata_tab(self) -> None:
         html = render_html([_processed_table(channels=())], options=ReportOptions(asset_mode=ReportAssetMode.CDN))

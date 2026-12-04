@@ -9,9 +9,13 @@ from pathlib import Path
 
 from plotly.offline import get_plotlyjs, get_plotlyjs_version
 
+from rawtrace_qc.errors import ReportError
 from rawtrace_qc.processing.models import ProcessedTable
 from rawtrace_qc.report.models import ReportDocument, ReportOptions, ReportTrace
 from rawtrace_qc.report.prepare import build_report
+
+# 90% of V8's maximum string length, which is about 2^29 UTF-16 code units.
+_MAX_TRACE_BLOCK_LENGTH = int(0.9 * 2**29)
 
 
 def write_html(
@@ -34,12 +38,14 @@ def write_html(
 
     Raises:
         ConfigurationError: If report options or requested channels are invalid.
-        ReportError: If a processed table cannot be serialized for reporting.
+        ReportError: If a processed table cannot be serialized for reporting,
+            or if a trace has too many data points for a browser to load. No
+            file or folder is created in that case.
     """
-    report = build_report(processed_tables, options=options)
+    document = _render_document(build_report(processed_tables, options=options))
     resolved_path = output_path.expanduser().resolve()
     resolved_path.parent.mkdir(parents=True, exist_ok=True)
-    resolved_path.write_text(_render_document(report), encoding="utf-8")
+    resolved_path.write_text(document, encoding="utf-8")
     return resolved_path
 
 
@@ -57,6 +63,11 @@ def render_html(
 
     Returns:
         A complete HTML document.
+
+    Raises:
+        ConfigurationError: If report options or requested channels are invalid.
+        ReportError: If a processed table cannot be serialized for reporting,
+            or if a trace has too many data points for a browser to load.
     """
     return _render_document(build_report(processed_tables, options=options))
 
@@ -69,7 +80,7 @@ def _render_document(report: ReportDocument) -> str:
     payload = _safe_json(_report_payload(report))
     trace_blocks = "\n  ".join(
         '<script class="rawtrace-trace-data" type="application/json">'
-        f"{_safe_json(_trace_payload(trace))}</script>"
+        f"{_serialize_trace(trace)}</script>"
         for trace in report.traces
     )
     active_panel = "plot-panel" if report.channels else "metadata-panel"
@@ -324,6 +335,18 @@ def _report_payload(report: ReportDocument) -> dict[str, object]:
             for row_index, row in enumerate(report.metadata_rows)
         ],
     }
+
+
+def _serialize_trace(trace: ReportTrace) -> str:
+    serialized = _safe_json(_trace_payload(trace))
+    if len(serialized) > _MAX_TRACE_BLOCK_LENGTH:
+        raise ReportError(
+            f"The trace {trace.name!r} (MS{trace.ms_level}) has "
+            f"{len(trace.retention_time_min):,} data points. A browser may not "
+            "be able to load that much data for one trace. Leave this file out "
+            "of the report."
+        )
+    return serialized
 
 
 def _trace_payload(trace: ReportTrace) -> dict[str, object]:
