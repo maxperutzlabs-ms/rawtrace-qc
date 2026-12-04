@@ -35,6 +35,16 @@ Then start the application with this command:
 rawtrace-qc-gui
 ```
 
+### Update
+
+rawtrace-qc does not update itself, and running `uv tool install` again does not install a newer version. To update to the latest version, run:
+
+```bash
+uv tool upgrade rawtrace-qc
+```
+
+uv keeps the extras, such as `gui` or `cli`, that you installed before. With pip, run `pip install --upgrade "rawtrace-qc[gui]"`. See [CHANGELOG.md](CHANGELOG.md) for what changed in each version.
+
 ## Set up Thermo support
 
 To read `.raw` files, rawtrace-qc uses a separate program from us called the Thermo tool (`ThermoScanHeaderExtractor`). This program has its own license from Thermo, so you install it and accept the license yourself. You can skip this section if you only use Bruker `.d` folders.
