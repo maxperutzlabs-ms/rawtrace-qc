@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+Reports of the desktop application now contain only MS1 traces by default. To include MS2 traces, or only MS2 traces, change the new **Report** setting in Settings.
+
 ### Added
 - The desktop application has a **Report** setting that selects MS1 traces, MS2 traces, or both. Only the selected MS levels are extracted, which saves space in the trace cache. A file that does not contain the selected MS level is excluded with the reason "MS level missing", and it returns when you change the selection.
 - The trace cache keeps the MS1 and MS2 traces of a file in one entry, so changing the MS level selection reuses the traces that are already extracted. Traces cached by earlier versions are extracted again once.
