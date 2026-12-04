@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+import re
 from pathlib import Path
 
 import pyarrow as pa
@@ -230,6 +232,33 @@ class TestHtmlReport:
         assert f"https://cdn.plot.ly/plotly-{get_plotlyjs_version()}.min.js" in html
         assert f"https://cdn.plot.ly/plotly-{plotly_python_version}.min.js" not in html
         assert "retention_time_min" in html
+
+    def test_render_html_embeds_each_trace_in_its_own_safe_block_in_report_order(self) -> None:
+        tables = [_processed_table(label="first.d"), _processed_table(label="</script><b>&second.d")]
+        report = build_report(tables)
+        html = render_html(tables, options=ReportOptions(asset_mode=ReportAssetMode.CDN))
+
+        main_block = re.search(r'<script id="rawtrace-report-data" type="application/json">(.*?)</script>', html)
+        trace_blocks = re.findall(r'<script class="rawtrace-trace-data" type="application/json">(.*?)</script>', html)
+
+        assert main_block is not None
+        assert "traces" not in json.loads(main_block.group(1))
+        assert len(trace_blocks) == 2
+        assert all("<" not in block and "&" not in block for block in trace_blocks)
+        assert [json.loads(block) for block in trace_blocks] == [
+            {
+                "table_index": trace.table_index,
+                "name": trace.name,
+                "source_key": trace.source_key,
+                "ms_level": trace.ms_level,
+                "faims_cv": trace.faims_cv,
+                "color_index": trace.color_index,
+                "retention_time_min": list(trace.retention_time_min),
+                "channels": {channel: list(values) for channel, values in trace.channels},
+            }
+            for trace in report.traces
+        ]
+        assert html.rindex('<script class="rawtrace-trace-data"') < html.index("<script>\n")
 
     def test_render_html_subtitle_counts_a_file_with_several_tables_once(self) -> None:
         html = render_html(

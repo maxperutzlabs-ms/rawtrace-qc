@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- Large HTML reports, for example with MS2 traces of many long runs, now open in the browser. Before, the plot area stayed empty and no button worked in reports larger than about 500 MB.
+
 ## [0.2.0] - 2026-11-25
 
 ### Added

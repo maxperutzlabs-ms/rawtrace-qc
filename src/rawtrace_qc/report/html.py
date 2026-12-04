@@ -10,7 +10,7 @@ from pathlib import Path
 from plotly.offline import get_plotlyjs, get_plotlyjs_version
 
 from rawtrace_qc.processing.models import ProcessedTable
-from rawtrace_qc.report.models import ReportDocument, ReportOptions
+from rawtrace_qc.report.models import ReportDocument, ReportOptions, ReportTrace
 from rawtrace_qc.report.prepare import build_report
 
 
@@ -67,6 +67,11 @@ def _render_document(report: ReportDocument) -> str:
     metadata_panel = _render_metadata_panel(report)
     plotly_asset = _plotly_asset(report)
     payload = _safe_json(_report_payload(report))
+    trace_blocks = "\n  ".join(
+        '<script class="rawtrace-trace-data" type="application/json">'
+        f"{_safe_json(_trace_payload(trace))}</script>"
+        for trace in report.traces
+    )
     active_panel = "plot-panel" if report.channels else "metadata-panel"
     return f"""<!doctype html>
 <html lang="en">
@@ -91,6 +96,7 @@ def _render_document(report: ReportDocument) -> str:
     </main>
   </div>
   <script id="rawtrace-report-data" type="application/json">{payload}</script>
+  {trace_blocks}
   {plotly_asset}
   <script>
     {_javascript(active_panel)}
@@ -317,21 +323,19 @@ def _report_payload(report: ReportDocument) -> dict[str, object]:
             }
             for row_index, row in enumerate(report.metadata_rows)
         ],
-        "traces": [
-            {
-                "table_index": trace.table_index,
-                "name": trace.name,
-                "source_key": trace.source_key,
-                "ms_level": trace.ms_level,
-                "faims_cv": trace.faims_cv,
-                "color_index": trace.color_index,
-                "retention_time_min": list(trace.retention_time_min),
-                "channels": {
-                    channel: list(values) for channel, values in trace.channels
-                },
-            }
-            for trace in report.traces
-        ],
+    }
+
+
+def _trace_payload(trace: ReportTrace) -> dict[str, object]:
+    return {
+        "table_index": trace.table_index,
+        "name": trace.name,
+        "source_key": trace.source_key,
+        "ms_level": trace.ms_level,
+        "faims_cv": trace.faims_cv,
+        "color_index": trace.color_index,
+        "retention_time_min": list(trace.retention_time_min),
+        "channels": {channel: list(values) for channel, values in trace.channels},
     }
 
 
@@ -790,6 +794,10 @@ def _javascript(active_panel: str) -> str:
     (function () {{
       var data = JSON.parse(
         document.getElementById('rawtrace-report-data').textContent
+      );
+      data.traces = Array.prototype.map.call(
+        document.querySelectorAll('script.rawtrace-trace-data'),
+        function (block) {{ return JSON.parse(block.textContent); }}
       );
       var metadataTable = document.querySelector('.metadata-table');
       var metadataBody = metadataTable
