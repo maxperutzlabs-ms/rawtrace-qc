@@ -111,7 +111,7 @@ Some test fixtures have special rules:
 - **Data folder:** `tests/unit/conftest.py` gives every unit test the `isolated_data_directory` fixture from `tests/conftest.py`. It points the application data folder at a temporary folder and removes `THERMO_SCAN_HEADER_EXTRACTOR_CONFIG_DIR`, so the license folder of a unit test is `thermo_config_directory()` in that temporary folder. Tests with the real helper therefore belong in `tests/integration`.
 - **Real helper:** Integration tests use the session fixture `thermo_helper_executable`. It extracts the downloaded archive into `tests/.cache`, accepts the license in the session's temporary license folder, and returns that helper, which tests pass as an explicit path. It never uses the managed helper of the user. It skips the test on an unsupported system or when the archive cannot be downloaded. A separate session fixture purges `tests/.cache` after 24 hours.
 - **Network:** Use `urlopen_or_skip()` from `tests/support/network.py`. It skips on network and proxy failures, but it fails on a missing asset.
-- **Qt:** GUI tests use `pytest.importorskip` and the `offscreen` Qt platform, so they run without a display.
+- **Qt:** GUI tests use `pytest.importorskip` and the `offscreen` Qt platform, so they run without a display. An autouse fixture in `tests/unit/conftest.py` deletes the top-level widgets that a test leaves behind, because closing a window only hides it and leftover widgets make every later GUI test slower. It uses PySide6 only when a test has already imported it.
 
 `tests/integration/test_thermo_helper_integration.py` tests the license flow with the real helper.
 
