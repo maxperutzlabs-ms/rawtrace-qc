@@ -14,6 +14,7 @@ from rawtrace_qc.discovery import DiscoveryCandidate, FileFormat, Vendor
 from rawtrace_qc.errors import (
     ConfigurationError,
     ExtractionError,
+    NoScansError,
     OperationCancelledError,
     ProcessingError,
     ThermoHelperCommandError,
@@ -42,6 +43,25 @@ from rawtrace_qc.traces import load_trace
 
 def _bruker_candidate(path: Path) -> DiscoveryCandidate:
     return DiscoveryCandidate(path, Vendor.BRUKER, FileFormat.D)
+
+
+def _remove_msn_frames(acquisition: Path) -> None:
+    with closing(sqlite3.connect(acquisition / "analysis.tdf")) as connection, connection:
+        connection.execute("DELETE FROM Frames WHERE Id > 1")
+        connection.execute("DELETE FROM DiaFrameMsMsInfo")
+        connection.commit()
+
+
+class _RecordingExtractor(BrukerExtractor):
+    def __init__(self, msn_error: Exception | None = None) -> None:
+        self.selections: list[tuple[bool, bool]] = []
+        self.msn_error = msn_error
+
+    def extract(self, input_path: Path, output_directory: Path | None = None, **kwargs: Any) -> ExtractionResult:
+        self.selections.append((kwargs["select_ms1"], kwargs["select_msn"]))
+        if self.msn_error is not None and kwargs["select_msn"]:
+            raise self.msn_error
+        return super().extract(input_path, output_directory, **kwargs)
 
 
 class TestGuiSettings:
@@ -87,13 +107,35 @@ class TestTraceCache:
         assert second.extraction.ms1_path.name == "trace.ms1-trace.parquet"
         assert load_trace(second.extraction.ms1_path).metadata["source_filename"] == bruker_fixture.name
 
-    def test_file_with_one_ms_level_hits_the_cache_when_all_levels_are_requested(
+    def test_entry_is_completed_with_only_the_missing_level(self, bruker_fixture: Path, tmp_path: Path) -> None:
+        cache = TraceCache(tmp_path / "cache")
+        candidate = _bruker_candidate(bruker_fixture)
+        extractor = _RecordingExtractor()
+
+        first = cache.extract(candidate, extractor, select_msn=False)
+        second = cache.extract(candidate, extractor)
+
+        assert extractor.selections == [(True, False), (False, True)]
+        assert second.cache_hit is False
+        assert second.extraction.ms1_path == first.extraction.ms1_path
+        assert second.extraction.msn_path.parent == first.extraction.ms1_path.parent
+
+    def test_entry_with_both_levels_serves_an_ms1_request_as_a_cache_hit(
         self, bruker_fixture: Path, tmp_path: Path
     ) -> None:
-        with closing(sqlite3.connect(bruker_fixture / "analysis.tdf")) as connection, connection:
-            connection.execute("DELETE FROM Frames WHERE Id > 1")
-            connection.execute("DELETE FROM DiaFrameMsMsInfo")
-            connection.commit()
+        cache = TraceCache(tmp_path / "cache")
+        candidate = _bruker_candidate(bruker_fixture)
+        first = cache.extract(candidate, BrukerExtractor())
+
+        second = cache.extract(candidate, BrukerExtractor(), select_msn=False)
+
+        assert second.cache_hit is True
+        assert second.extraction == ExtractionResult(ms1_path=first.extraction.ms1_path)
+
+    def test_file_with_one_ms_level_extracts_the_missing_level_again_on_each_request(
+        self, bruker_fixture: Path, tmp_path: Path
+    ) -> None:
+        _remove_msn_frames(bruker_fixture)
         cache = TraceCache(tmp_path / "cache")
         candidate = _bruker_candidate(bruker_fixture)
 
@@ -101,9 +143,26 @@ class TestTraceCache:
         second = cache.extract(candidate, BrukerExtractor())
 
         assert first.cache_hit is False
-        assert second.cache_hit is True
+        assert second.cache_hit is False
         assert second.extraction == first.extraction
         assert second.extraction.msn_path is None
+        with pytest.raises(NoScansError):
+            cache.extract(candidate, BrukerExtractor(), select_ms1=False)
+
+    def test_error_while_extracting_the_missing_level_propagates_and_keeps_the_entry(
+        self, bruker_fixture: Path, tmp_path: Path
+    ) -> None:
+        cache = TraceCache(tmp_path / "cache")
+        candidate = _bruker_candidate(bruker_fixture)
+        extractor = _RecordingExtractor(msn_error=OperationCancelledError("stopped"))
+        first = cache.extract(candidate, extractor, select_msn=False)
+        content = first.extraction.ms1_path.read_bytes()
+
+        with pytest.raises(OperationCancelledError):
+            cache.extract(candidate, extractor)
+
+        assert list(first.extraction.ms1_path.parent.iterdir()) == [first.extraction.ms1_path]
+        assert first.extraction.ms1_path.read_bytes() == content
 
     def test_interrupted_extraction_leaves_no_entry_and_the_next_run_extracts_all_levels(
         self, bruker_fixture: Path, tmp_path: Path
@@ -126,18 +185,24 @@ class TestTraceCache:
         assert complete.cache_hit is False
         assert complete.extraction.msn_path.is_file()
 
-    def test_unreadable_entry_is_replaced(self, bruker_fixture: Path, tmp_path: Path) -> None:
+    def test_unreadable_artifact_is_replaced_and_the_other_artifact_is_kept(
+        self, bruker_fixture: Path, tmp_path: Path
+    ) -> None:
         cache = TraceCache(tmp_path / "cache")
         candidate = _bruker_candidate(bruker_fixture)
-        first = cache.extract(candidate, BrukerExtractor())
+        extractor = _RecordingExtractor()
+        first = cache.extract(candidate, extractor)
         first.extraction.ms1_path.write_bytes(b"not parquet")
+        msn_content = first.extraction.msn_path.read_bytes()
 
-        second = cache.extract(candidate, BrukerExtractor())
-        third = cache.extract(candidate, BrukerExtractor())
+        second = cache.extract(candidate, extractor)
+        third = cache.extract(candidate, extractor)
 
+        assert extractor.selections == [(True, True), (True, False)]
         assert second.cache_hit is False
         assert third.cache_hit is True
         assert load_trace(third.extraction.ms1_path).table.num_rows > 0
+        assert third.extraction.msn_path.read_bytes() == msn_content
 
     def test_failed_extraction_leaves_no_staging_directory(self, tmp_path: Path) -> None:
         cache = TraceCache(tmp_path / "cache")

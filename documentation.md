@@ -317,10 +317,10 @@ The GUI always uses the managed helper. Its Thermo Tool window shows the path of
 `TraceCache` keeps entries in `<cache_directory>/<major>.<minor>/<key>/`, so that patch releases share entries while other versions extract again. The cache does not delete old folders. The key is the first 16 hexadecimal characters of a SHA-256 digest over these values:
 
 - The cache layout, the resolved source path, the vendor, and the format.
-- The extractor class, the precision, and the selected MS levels.
+- The extractor class and the precision.
 - The size and modification time of the source and, for a folder, of its direct member files.
 
-An entry appears only after the extraction has finished, because `TraceCache` first writes to a staging folder. An entry with an invalid Parquet file counts as a cache miss. Change `_CACHE_LAYOUT` if existing entries must not be used again.
+One entry holds the MS1 and the MSn artifact of an acquisition and is completed level by level. `TraceCache.extract()` extracts only the requested artifacts that are absent or invalid, into a staging folder, and then moves each new file into the entry, where it replaces an invalid file and leaves the other artifact alone. A failed extraction therefore changes nothing in the entry, and an interruption between two moves leaves one valid artifact, whose missing partner is extracted on the next request. A request counts as a cache hit only if no extraction ran. If the acquisition lacks a requested level (`NoScansError`) and another requested artifact is in the entry, the present artifact is returned; every other error is raised, even if another level is cached. Change `_CACHE_LAYOUT` if existing entries must not be used again.
 
 ## Common changes
 
@@ -372,6 +372,7 @@ Media files are on the separate `media` branch in `docs/screenshots/`, so that t
 - Precision is not reduced for compact HTML output.
 - The report shows `acquisition_start_time` as written. Thermo times are the local clock time of the acquisition computer without a time zone, and Bruker times are UTC, so the order of mixed-vendor reports is approximate.
 - The cache key does not contain the helper version, so a helper change within one `major.minor` version reuses existing entries.
+- The cache does not record that an acquisition lacks an MS level, so a requested level that the acquisition does not have is extracted again on each request. For Thermo, each attempt starts the helper, which reads the scan headers before it fails. A file that has only some of the requested levels is therefore never a cache hit. A rewrite of the cache is planned.
 
 ## Maintain this document
 
